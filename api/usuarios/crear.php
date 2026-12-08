@@ -1,61 +1,44 @@
 <?php
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-
 require_once '../config/database.php';
-
 session_start();
-if (!isset($_SESSION['usuario_id'])) {
-    http_response_code(401);
-    echo json_encode(['error' => 'No autorizado']);
-    exit;
-}
+if (!isset($_SESSION['usuario_id'])) { echo json_encode(['success'=>false,'message'=>'No autorizado']); exit; }
 
-$data = json_decode(file_get_contents('php://input'), true);
+$data = json_decode(file_get_contents("php://input"), true);
 
-// Validar campos requeridos
-$campos = ['no_empleado', 'nombre', 'apellido_paterno', 'correo', 'contraseña', 'id_rol'];
-foreach ($campos as $campo) {
-    if (!isset($data[$campo]) || empty($data[$campo])) {
-        echo json_encode(['error' => "El campo $campo es requerido"]);
-        exit;
-    }
+if (empty($data['no_empleado']) || empty($data['nombre']) || empty($data['apellido_paterno']) || empty($data['correo']) || empty($data['password']) || empty($data['id_rol'])) {
+    echo json_encode(['success'=>false, 'message'=>'Faltan campos obligatorios']); exit;
 }
 
 try {
+    $stmt = $pdo->prepare("SELECT Id_usuario FROM usuario WHERE No_empleado = ? OR correo = ?");
+    $stmt->execute([$data['no_empleado'], $data['correo']]);
+    if ($stmt->fetch()) {
+        echo json_encode(['success'=>false, 'message'=>'El número de empleado o correo ya existe']); exit;
+    }
+
     $pdo->beginTransaction();
 
-    // Insertar usuario
-    $stmt = $pdo->prepare("INSERT INTO Usuario 
-                          (No_empleado, Nombre, Apellido_paterno, Apellido_materno, correo, contraseña, Puesto, estado) 
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt = $pdo->prepare("INSERT INTO usuario (No_empleado, Nombre, Apellido_paterno, Apellido_materno, correo, contraseña, Puesto, estado) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     $stmt->execute([
         $data['no_empleado'],
         $data['nombre'],
         $data['apellido_paterno'],
         $data['apellido_materno'] ?? '',
         $data['correo'],
-        $data['contraseña'],
+        $data['password'],
         $data['puesto'] ?? '',
         $data['estado'] ?? 1
     ]);
+    $id_usuario = $pdo->lastInsertId();
 
-    $usuario_id = $pdo->lastInsertId();
-
-    // Asignar rol
-    $stmt = $pdo->prepare("INSERT INTO UsuarioRol (Id_rol, Id_usuario) VALUES (?, ?)");
-    $stmt->execute([$data['id_rol'], $usuario_id]);
+    $stmtRol = $pdo->prepare("INSERT INTO usuariorol (Id_usuario, Id_rol) VALUES (?, ?)");
+    $stmtRol->execute([$id_usuario, $data['id_rol']]);
 
     $pdo->commit();
-
-    echo json_encode([
-        'success' => true,
-        'id' => $usuario_id,
-        'mensaje' => 'Usuario creado exitosamente'
-    ]);
-
-} catch(PDOException $e) {
-    $pdo->rollBack();
-    echo json_encode(['error' => $e->getMessage()]);
+    echo json_encode(['success'=>true, 'id' => $id_usuario]);
+} catch (Exception $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    echo json_encode(['success'=>false, 'message'=>$e->getMessage()]);
 }
 ?>
